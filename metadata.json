@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS: DEAD SIGNAL",
+  "description": "Futuristic gothic-cyberpunk 3D racing game set inside a collapsing digital simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
