@@ -11,11 +11,11 @@ export function createNightCityEnvironment(renderer: THREE.WebGLRenderer): THREE
   pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x162030);
+  envScene.background = new THREE.Color(0x0d131f);
 
-  // Overcast slate-blue atmospheric sky dome + horizon band for unmistakable car & wet-road readability
+  // Overcast slate-blue atmospheric sky dome + horizon band (restrained luminance prevents white glare on clearcoat paint)
   const domeMat = new THREE.MeshBasicMaterial({
-    color: 0x25334a,
+    color: 0x162030,
     side: THREE.BackSide,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(28, 18, 12), domeMat);
@@ -23,14 +23,14 @@ export function createNightCityEnvironment(renderer: THREE.WebGLRenderer): THREE
 
   const horizonRing = new THREE.Mesh(
     new THREE.CylinderGeometry(24, 24, 7.5, 24, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0x354863, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({ color: 0x202d42, side: THREE.BackSide })
   );
   horizonRing.position.y = 1.4;
   envScene.add(horizonRing);
 
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(50, 50),
-    new THREE.MeshBasicMaterial({ color: 0x0c1018 })
+    new THREE.MeshBasicMaterial({ color: 0x070a10 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -4;
@@ -38,31 +38,31 @@ export function createNightCityEnvironment(renderer: THREE.WebGLRenderer): THREE
 
   // Diffused overcast cloud strip (sculpts car haunches & wet tarmac without white clipping)
   const overheadStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 30),
-    new THREE.MeshBasicMaterial({ color: 0xa4bad9 })
+    new THREE.PlaneGeometry(4.8, 28),
+    new THREE.MeshBasicMaterial({ color: 0x5c7191 })
   );
   overheadStrip.position.set(0, 14, 0);
   overheadStrip.rotation.x = Math.PI / 2;
   envScene.add(overheadStrip);
 
   const sideFillStripL = new THREE.Mesh(
-    new THREE.PlaneGeometry(22, 2.4),
-    new THREE.MeshBasicMaterial({ color: 0x56508a })
+    new THREE.PlaneGeometry(22, 2.2),
+    new THREE.MeshBasicMaterial({ color: 0x3b3663 })
   );
   sideFillStripL.position.set(-14, 6.2, 0);
   sideFillStripL.lookAt(0, 1, 0);
   envScene.add(sideFillStripL);
 
   const sideFillStripR = new THREE.Mesh(
-    new THREE.PlaneGeometry(22, 2.4),
-    new THREE.MeshBasicMaterial({ color: 0x43688f })
+    new THREE.PlaneGeometry(22, 2.2),
+    new THREE.MeshBasicMaterial({ color: 0x2f4b69 })
   );
   sideFillStripR.position.set(14, 6.2, 0);
   sideFillStripR.lookAt(0, 1, 0);
   envScene.add(sideFillStripR);
 
   // Saturated vertical city skyline reflection bands (keeps vehicle flanks & tarmac rich)
-  const palette = [0x829cc2, 0x62499e, 0x22a878, 0xb02e4a, 0x577194, 0x7690b8];
+  const palette = [0x4c6282, 0x453273, 0x167856, 0x7d1f34, 0x3b4e69, 0x4a6080];
   const colGeo = new THREE.PlaneGeometry(1.5, 8.5);
   const colMaterials: THREE.MeshBasicMaterial[] = palette.map(
     (c) => new THREE.MeshBasicMaterial({ color: c })

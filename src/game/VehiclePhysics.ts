@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { VehicleSpec } from '../types/game';
 import { UnifiedVehicleInput } from '../types/controls';
 import { RiggedVehicleModel } from '../assets3d/ModelLoader';
-import { TrackFrame } from './TrackSystem';
+import { TrackFrame, TrackSurfaceSample } from './TrackSystem';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -41,6 +41,7 @@ export class VehiclePhysics {
 
   public resetAtFrame(frame: TrackFrame, lateralOffset = 0): void {
     this.position.copy(frame.position).addScaledVector(frame.right, lateralOffset);
+    this.position.y = frame.position.y + 0.02;
     this.velocity.set(0, 0, 0);
     this.forwardSpeed = 0;
     this.lateralSpeed = 0;
@@ -64,7 +65,7 @@ export class VehiclePhysics {
   public update(
     dt: number,
     input: UnifiedVehicleInput,
-    trackFrame: TrackFrame,
+    trackSurface: TrackFrame | TrackSurfaceSample,
     model: RiggedVehicleModel
   ): void {
     const p = this.spec.physics;
@@ -75,7 +76,7 @@ export class VehiclePhysics {
     const rawSteer = THREE.MathUtils.clamp(-input.steer, -1, 1);
 
     // Smooth steering responsiveness
-    this.steerInputSmoothed = THREE.MathUtils.damp(this.steerInputSmoothed, rawSteer, 11, dt);
+    this.steerInputSmoothed = THREE.MathUtils.damp(this.steerInputSmoothed, rawSteer, 11.5, dt);
     this.steerAngle = this.steerInputSmoothed * p.maxSteerAngle;
 
     // Basis vectors in horizontal plane
@@ -90,7 +91,7 @@ export class VehiclePhysics {
     if (throttle > 0.01) {
       // Torque curve: stronger launch at mid-low speeds, tapers cleanly to maxSpeed
       const ratio = Math.max(0, this.forwardSpeed) / p.maxSpeed;
-      const torqueScale = 1.0 - 0.42 * Math.pow(ratio, 1.8);
+      const torqueScale = 1.0 - 0.40 * Math.pow(ratio, 1.8);
       accelForce += p.acceleration * throttle * torqueScale;
     }
 
@@ -103,7 +104,7 @@ export class VehiclePhysics {
     }
 
     if (input.handbrake && Math.abs(this.forwardSpeed) > 1.0) {
-      accelForce -= Math.sign(this.forwardSpeed) * p.braking * 0.55;
+      accelForce -= Math.sign(this.forwardSpeed) * p.braking * 0.58;
     }
 
     // Engine braking & aerodynamic drag
@@ -121,19 +122,19 @@ export class VehiclePhysics {
     this.isDrifting = wantsDrift || (Math.abs(this.lateralSpeed) > 6.5 && this.forwardSpeed > 18);
 
     if (wantsDrift) {
-      this.driftExitCharge = Math.min(1.0, this.driftExitCharge + dt * 0.75);
-    } else if (wasDrifting && !this.isDrifting && this.driftExitCharge > 0.35 && throttle > 0) {
+      this.driftExitCharge = Math.min(1.0, this.driftExitCharge + dt * 0.8);
+    } else if (wasDrifting && !this.isDrifting && this.driftExitCharge > 0.32 && throttle > 0) {
       // Satisfying drift-exit turbo surge
-      this.forwardSpeed = Math.min(p.maxSpeed * 1.04, this.forwardSpeed + 6.5 * this.driftExitCharge);
+      this.forwardSpeed = Math.min(p.maxSpeed * 1.05, this.forwardSpeed + 7.2 * this.driftExitCharge);
       this.driftExitCharge = 0;
     } else {
-      this.driftExitCharge = Math.max(0, this.driftExitCharge - dt * 1.5);
+      this.driftExitCharge = Math.max(0, this.driftExitCharge - dt * 1.4);
     }
 
     // --- Steering & Yaw ---
     const speedFactor = THREE.MathUtils.clamp(absForward / 14, 0, 1);
     const highSpeedSteerDamp = THREE.MathUtils.lerp(1.0, 0.72, absForward / p.maxSpeed);
-    const driftYawBoost = this.isDrifting ? 1.38 : 1.0;
+    const driftYawBoost = this.isDrifting ? 1.4 : 1.0;
     const reverseSign = this.forwardSpeed >= -0.2 ? 1 : -1;
 
     const yawRate =
@@ -161,14 +162,21 @@ export class VehiclePhysics {
     this.position.x += this.velocity.x * dt;
     this.position.z += this.velocity.z * dt;
 
-    // Conforming ground elevation (smooth spring-track follow to road surface)
-    const targetY = trackFrame.position.y;
+    // Continuous interpolated ground elevation with hard floor clamp so tires NEVER sink on slopes/crests
+    const isSample = 'surfaceY' in trackSurface;
+    const targetY = (isSample ? trackSurface.surfaceY : trackSurface.position.y) + 0.02;
+    const groundNormal = isSample ? trackSurface.surfaceUp : trackSurface.up;
     const prevY = this.position.y;
-    this.position.y = THREE.MathUtils.damp(this.position.y, targetY, 18, dt);
-    const verticalImpulse = (targetY - prevY) * 0.45;
+    this.position.y = THREE.MathUtils.damp(this.position.y, targetY, 26, dt);
+    if (this.position.y < targetY) {
+      this.position.y = targetY;
+    } else if (this.position.y - targetY > 0.65) {
+      this.position.y = THREE.MathUtils.damp(this.position.y, targetY, 34, dt);
+    }
+    const verticalImpulse = THREE.MathUtils.clamp((targetY - prevY) * 0.45, -0.35, 0.35);
 
-    // Align chassis orientation to track normal smoothly
-    this.syncQuaternion(trackFrame.up, Math.min(1, dt * 12));
+    // Align chassis orientation to continuous track surface normal smoothly
+    this.syncQuaternion(groundNormal, Math.min(1, dt * 14));
 
     // Derived speed / gear / RPM telemetry
     const totalSpeed = this.velocity.length();

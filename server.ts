@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { MobileControllerServer } from './src/server/MobileControllerServer.ts';
+import { LanMultiplayerServer } from './src/server/LanMultiplayerServer.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -14,6 +15,7 @@ async function bootstrap() {
 
   const httpServer = http.createServer(app);
   const controllerServer = new MobileControllerServer(app, httpServer, PORT);
+  const lanServer = new LanMultiplayerServer(app, httpServer, PORT);
 
   if (!IS_PROD) {
     const vite = await createViteServer({
@@ -38,6 +40,7 @@ async function bootstrap() {
 
   const shutdown = () => {
     controllerServer.dispose();
+    lanServer.dispose();
     httpServer.close(() => process.exit(0));
   };
   process.on('SIGINT', shutdown);

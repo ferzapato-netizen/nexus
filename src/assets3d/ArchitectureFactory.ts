@@ -122,7 +122,11 @@ export function buildSectorArchitecture(
     metalness: 0.68,
     envMapIntensity: 1.05,
   });
-  textures.digitalGridMap.repeat.set(42, 42);
+  const uvAttr = voidGeo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uvAttr.count; i++) {
+    uvAttr.setXY(i, uvAttr.getX(i) * 21, uvAttr.getY(i) * 21);
+  }
+  uvAttr.needsUpdate = true;
   const voidFloor = new THREE.Mesh(voidGeo, voidMat);
   voidFloor.position.set(110, -34, 40);
   group.add(voidFloor);
@@ -148,14 +152,40 @@ export function buildSectorArchitecture(
   gateGroup.lookAt(startPos.clone().add(startTan));
   group.add(gateGroup);
 
+  // Dense track curve lookup used to guarantee zero building/pier/turbine/mist intrusions onto ANY curve
+  const curveSamples = curve.getSpacedPoints(420);
+  const isNearTrack = (x: number, z: number, minDist: number): boolean => {
+    const minDistSq = minDist * minDist;
+    for (let i = 0; i < curveSamples.length; i++) {
+      const dx = curveSamples[i].x - x;
+      const dz = curveSamples[i].z - z;
+      if (dx * dx + dz * dz < minDistSq) return true;
+    }
+    return false;
+  };
+
   // --- 3. Cathedral Corridors & Elevated Gothic Skybridges ---
   const archSpan = trackDef.roadWidth + 7.4;
+  const _pierUp = new THREE.Vector3(0, 1, 0);
+  const _pierRight = new THREE.Vector3();
   for (const [startT, endT] of trackDef.cathedralIntervals) {
     const steps = 6;
     for (let i = 0; i <= steps; i++) {
       const t = (startT + ((endT - startT) * i) / steps) % 1;
       const pt = curve.getPointAt(t);
       const tan = curve.getTangentAt(t).normalize();
+      _pierRight.crossVectors(_pierUp, tan).normalize();
+      const pierOffset = archSpan * 0.5 + 6.4;
+      const leftPierClear = !isNearTrack(
+        pt.x - _pierRight.x * pierOffset,
+        pt.z - _pierRight.z * pierOffset,
+        roadHalf + 2.8
+      );
+      const rightPierClear = !isNearTrack(
+        pt.x + _pierRight.x * pierOffset,
+        pt.z + _pierRight.z * pierOffset,
+        roadHalf + 2.8
+      );
       const isMajor = i % 2 === 0;
       const arch = buildGothicCathedralComplex(
         archSpan,
@@ -167,7 +197,9 @@ export function buildSectorArchitecture(
         crimsonBeaconMat,
         false,
         isMajor,
-        cathedralCache
+        cathedralCache,
+        leftPierClear,
+        rightPierClear
       );
       arch.position.copy(pt);
       arch.lookAt(pt.clone().add(tan));
@@ -321,17 +353,7 @@ export function buildSectorArchitecture(
     tunnelLightGeo.dispose();
   }
 
-  // Dense track curve lookup used to guarantee zero building/turbine/mist intrusions onto ANY curve
-  const curveSamples = curve.getSpacedPoints(420);
-  const isNearTrack = (x: number, z: number, minDist: number): boolean => {
-    const minDistSq = minDist * minDist;
-    for (let i = 0; i < curveSamples.length; i++) {
-      const dx = curveSamples[i].x - x;
-      const dz = curveSamples[i].z - z;
-      if (dx * dx + dz * dz < minDistSq) return true;
-    }
-    return false;
-  };
+  // (curveSamples & isNearTrack declared above for cathedral outer pier clearance checks)
 
   // --- 5. Track Support Pylons + Trackside Industrial Turbine Bulkheads ---
   const pylonSamples = 52;
@@ -351,7 +373,7 @@ export function buildSectorArchitecture(
   pylonInst.computeBoundingSphere();
   group.add(pylonInst);
 
-  // Monumental Industrial Reactor/Turbine Bulkheads flanking track canyons (verified clear of nearby curves)
+  // Monumental Industrial Reactor/Turbine Bulkheads flanking track canyons (full corner-radius clearance)
   const turbineAnchorTs = [0.16, 0.21, 0.56, 0.61, 0.80];
   const validTurbines: Array<{ wx: number; wy: number; wz: number; rotY: number; rx: number; rz: number; side: number }> = [];
   turbineAnchorTs.forEach((t, idx) => {
@@ -359,10 +381,10 @@ export function buildSectorArchitecture(
     const tan = curve.getTangentAt(t).normalize();
     const right = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
     const side = idx % 2 === 0 ? 1 : -1;
-    const dist = roadHalf + 11.0;
+    const dist = roadHalf + 15.5;
     const wx = pt.x + right.x * side * dist;
     const wz = pt.z + right.z * side * dist;
-    if (!isNearTrack(wx, wz, roadHalf + 6.5)) {
+    if (!isNearTrack(wx, wz, roadHalf + 11.5)) {
       validTurbines.push({
         wx,
         wy: pt.y + 7.8,
@@ -381,14 +403,18 @@ export function buildSectorArchitecture(
     ringGeo.rotateY(Math.PI / 2);
     const coreDiscGeo = new THREE.CylinderGeometry(4.2, 4.2, 1.4, 18);
     coreDiscGeo.rotateZ(Math.PI / 2);
+    const rimStripGeo = new THREE.BoxGeometry(0.28, 0.36, 17.6);
+    const beaconGeo = new THREE.BoxGeometry(0.32, 15.0, 0.32);
 
-    const turbWallInst = new THREE.InstancedMesh(wallGeo, darkConcreteMat, validTurbines.length);
+    const turbWallInst = new THREE.InstancedMesh(wallGeo, towerSetbackMat, validTurbines.length);
     const turbRingInst = new THREE.InstancedMesh(ringGeo, gothicMetalMat, validTurbines.length);
     const turbCoreInst = new THREE.InstancedMesh(
       coreDiscGeo,
       new THREE.MeshStandardMaterial({ color: 0x0d121a, roughness: 0.82, metalness: 0.28 }),
       validTurbines.length
     );
+    const turbRimInst = new THREE.InstancedMesh(rimStripGeo, emeraldBeaconMat, validTurbines.length * 2);
+    const turbBeaconInst = new THREE.InstancedMesh(beaconGeo, coldWhiteBeaconMat, validTurbines.length);
 
     validTurbines.forEach((tb, idx) => {
       _dummy.position.set(tb.wx, tb.wy, tb.wz);
@@ -404,8 +430,23 @@ export function buildSectorArchitecture(
       _dummy.position.set(tb.wx - tb.rx * tb.side * 1.9, tb.wy, tb.wz - tb.rz * tb.side * 1.9);
       _dummy.updateMatrix();
       turbCoreInst.setMatrixAt(idx, _dummy.matrix);
+
+      // Upper & lower recessed collar strips facing the circuit for architectural scale
+      for (let s = 0; s < 2; s++) {
+        _dummy.position.set(
+          tb.wx - tb.rx * tb.side * 2.38,
+          tb.wy + (s === 0 ? 7.6 : -6.2),
+          tb.wz - tb.rz * tb.side * 2.38
+        );
+        _dummy.updateMatrix();
+        turbRimInst.setMatrixAt(idx * 2 + s, _dummy.matrix);
+      }
+
+      _dummy.position.set(tb.wx - tb.rx * tb.side * 2.42, tb.wy + 0.5, tb.wz - tb.rz * tb.side * 2.42);
+      _dummy.updateMatrix();
+      turbBeaconInst.setMatrixAt(idx, _dummy.matrix);
     });
-    [turbWallInst, turbRingInst, turbCoreInst].forEach((m) => {
+    [turbWallInst, turbRingInst, turbCoreInst, turbRimInst, turbBeaconInst].forEach((m) => {
       m.instanceMatrix.needsUpdate = true;
       m.computeBoundingSphere();
       group.add(m);
@@ -509,9 +550,10 @@ export function buildSectorArchitecture(
     });
   }
 
-  // Archetype B: Brutalist Stepped Citadels (concrete podium + dark steel upper tower + mast)
+  // Archetype B: Brutalist Stepped Citadels (windowed podium + collar trim + dark steel upper tower + mast)
   if (archB.length > 0) {
-    const baseB = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkConcreteMat, archB.length);
+    const baseB = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), towerMat, archB.length);
+    const collarB = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), gothicMetalMat, archB.length);
     const upperB = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), towerSetbackMat, archB.length);
     const mastB = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.16, 0.28, 1, 6),
@@ -528,6 +570,11 @@ export function buildSectorArchitecture(
       _dummy.updateMatrix();
       baseB.setMatrixAt(idx, _dummy.matrix);
 
+      _dummy.position.set(b.x, -34 + h1 + 1.0, b.z);
+      _dummy.scale.set(b.w * 1.28, 2.2, b.d * 1.28);
+      _dummy.updateMatrix();
+      collarB.setMatrixAt(idx, _dummy.matrix);
+
       _dummy.position.set(b.x, -34 + h1 + h2 * 0.5, b.z);
       _dummy.scale.set(b.w * 0.74, h2, b.d * 0.74);
       _dummy.updateMatrix();
@@ -538,7 +585,7 @@ export function buildSectorArchitecture(
       _dummy.updateMatrix();
       mastB.setMatrixAt(idx, _dummy.matrix);
     });
-    [baseB, upperB, mastB].forEach((m) => {
+    [baseB, collarB, upperB, mastB].forEach((m) => {
       m.instanceMatrix.needsUpdate = true;
       m.computeBoundingSphere();
       group.add(m);
@@ -577,38 +624,54 @@ export function buildSectorArchitecture(
     });
   }
 
-  // Distant 360° Atmospheric Skyline Mega-Spires
+  // Distant 360° Atmospheric Skyline Mega-Spires (strictly outside track perimeter + safety margin)
   const farSpireCount = 48;
   const farSpireGeo = new THREE.ConeGeometry(0.65, 1, 4);
   const farSpireMat = new THREE.MeshStandardMaterial({
-    color: 0x1b2333,
-    roughness: 0.86,
-    metalness: 0.20,
-    envMapIntensity: 0.85,
+    color: 0x18202f,
+    roughness: 0.88,
+    metalness: 0.18,
+    envMapIntensity: 0.55,
   });
   const farSpireInst = new THREE.InstancedMesh(farSpireGeo, farSpireMat, farSpireCount);
   const trackCentroid = new THREE.Vector3();
   curveSamples.forEach((p) => trackCentroid.add(p));
   trackCentroid.divideScalar(Math.max(1, curveSamples.length));
 
+  let maxTrackRadius = 220;
+  for (let i = 0; i < curveSamples.length; i++) {
+    const dx = curveSamples[i].x - trackCentroid.x;
+    const dz = curveSamples[i].z - trackCentroid.z;
+    const r = Math.hypot(dx, dz);
+    if (r > maxTrackRadius) maxTrackRadius = r;
+  }
+
+  let validSpireCount = 0;
   for (let i = 0; i < farSpireCount; i++) {
     const angle = (i / farSpireCount) * Math.PI * 2;
-    const rad = 230 + (i % 5) * 36;
     const h = 175 + ((i * 29) % 140);
     const w = 22 + (i % 4) * 8;
-    _dummy.position.set(
-      trackCentroid.x + Math.sin(angle) * rad,
-      -34 + h * 0.5,
-      trackCentroid.z + Math.cos(angle) * rad
-    );
+    const rad = maxTrackRadius + 95 + (i % 5) * 45;
+    const sx = trackCentroid.x + Math.sin(angle) * rad;
+    const sz = trackCentroid.z + Math.cos(angle) * rad;
+    const spireHalfDiag = 0.65 * Math.SQRT2 * w;
+    if (isNearTrack(sx, sz, roadHalf + spireHalfDiag + 40)) continue;
+
+    _dummy.position.set(sx, -34 + h * 0.5, sz);
     _dummy.rotation.set(0, angle + Math.PI * 0.25, 0);
     _dummy.scale.set(w, h, w);
     _dummy.updateMatrix();
-    farSpireInst.setMatrixAt(i, _dummy.matrix);
+    farSpireInst.setMatrixAt(validSpireCount++, _dummy.matrix);
   }
+  farSpireInst.count = validSpireCount;
   farSpireInst.instanceMatrix.needsUpdate = true;
   farSpireInst.computeBoundingSphere();
-  group.add(farSpireInst);
+  if (validSpireCount > 0) {
+    group.add(farSpireInst);
+  } else {
+    farSpireGeo.dispose();
+    farSpireMat.dispose();
+  }
 
   // Restrained Vertical Architectural Signage (preserves saturated color without glare)
   const signedTowers = towers.filter((t) => t.hasSign);
@@ -929,7 +992,9 @@ function buildGothicCathedralComplex(
   crimsonMat: THREE.Material,
   isStartGate: boolean,
   withSkybridge: boolean,
-  cache: CathedralGeometryCache
+  cache: CathedralGeometryCache,
+  includeLeftPier = true,
+  includeRightPier = true
 ): THREE.Group {
   const g = new THREE.Group();
   const halfSpan = spanWidth * 0.5;
@@ -980,19 +1045,22 @@ function buildGothicCathedralComplex(
     spire.rotation.y = Math.PI / 4;
     g.add(spire);
 
-    const outerPier = new THREE.Mesh(variant.outerPierGeo, concreteMat);
-    outerPier.position.set(side * (halfSpan + 6.4), height * 0.30, 0);
-    g.add(outerPier);
+    const allowOuterPier = side === -1 ? includeLeftPier : includeRightPier;
+    if (allowOuterPier) {
+      const outerPier = new THREE.Mesh(variant.outerPierGeo, concreteMat);
+      outerPier.position.set(side * (halfSpan + 6.4), height * 0.30, 0);
+      g.add(outerPier);
 
-    const outerSpire = new THREE.Mesh(cache.subSpireGeo, frameMat);
-    outerSpire.position.set(side * (halfSpan + 6.4), height * 0.64 + 4.6, 0);
-    outerSpire.rotation.y = Math.PI / 4;
-    g.add(outerSpire);
+      const outerSpire = new THREE.Mesh(cache.subSpireGeo, frameMat);
+      outerSpire.position.set(side * (halfSpan + 6.4), height * 0.64 + 4.6, 0);
+      outerSpire.rotation.y = Math.PI / 4;
+      g.add(outerSpire);
 
-    const flyer = new THREE.Mesh(cache.buttressGeo, frameMat);
-    flyer.position.set(side * (halfSpan + 3.8), height * 0.56, 0);
-    flyer.rotation.z = side * -0.46;
-    g.add(flyer);
+      const flyer = new THREE.Mesh(cache.buttressGeo, frameMat);
+      flyer.position.set(side * (halfSpan + 3.8), height * 0.56, 0);
+      flyer.rotation.z = side * -0.46;
+      g.add(flyer);
+    }
 
     const lancet = new THREE.Mesh(variant.lancetGeo, glassMat);
     lancet.position.set(side * (halfSpan + 1.3), height * 0.34, 1.48);

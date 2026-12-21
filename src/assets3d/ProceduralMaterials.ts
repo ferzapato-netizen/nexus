@@ -20,6 +20,7 @@ export interface ProceduralTexturePack {
   mistMap: THREE.CanvasTexture;
   sprayMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
+  markAllNeedsUpdate: () => void;
   dispose: () => void;
 }
 
@@ -554,6 +555,27 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
     mistMap,
     sprayMap,
     contactShadowMap,
+    markAllNeedsUpdate: () => {
+      asphaltMap.needsUpdate = true;
+      asphaltRoughnessMap.needsUpdate = true;
+      asphaltNormalMap.needsUpdate = true;
+      concreteNormalMap.needsUpdate = true;
+      tunnelWallMap.needsUpdate = true;
+      tunnelNormalMap.needsUpdate = true;
+      carbonMap.needsUpdate = true;
+      carbonNormalMap.needsUpdate = true;
+      tireNormalMap.needsUpdate = true;
+      towerMap.needsUpdate = true;
+      towerEmissiveMap.needsUpdate = true;
+      stainedGlassMap.needsUpdate = true;
+      digitalGridMap.needsUpdate = true;
+      matrixColumnMap.needsUpdate = true;
+      techSignMap.needsUpdate = true;
+      beamGlowMap.needsUpdate = true;
+      mistMap.needsUpdate = true;
+      sprayMap.needsUpdate = true;
+      contactShadowMap.needsUpdate = true;
+    },
     dispose: () => {
       asphaltMap.dispose();
       asphaltRoughnessMap.dispose();

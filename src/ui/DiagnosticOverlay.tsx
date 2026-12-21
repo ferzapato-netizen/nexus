@@ -17,6 +17,7 @@ interface DiagnosticOverlayProps {
   onChangeReality: (state: RealityState) => void;
   onChangeShowcaseAngle: (angle: ShowcaseCameraAngle) => void;
   onCaptureScreenshot: (label?: string) => void;
+  onSimulateContextLoss?: () => boolean;
   onClose: () => void;
 }
 
@@ -36,9 +37,11 @@ export const DiagnosticOverlay: React.FC<DiagnosticOverlayProps> = ({
   onChangeReality,
   onChangeShowcaseAngle,
   onCaptureScreenshot,
+  onSimulateContextLoss,
   onClose,
 }) => {
   const [lastSavedLabel, setLastSavedLabel] = useState<string | null>(null);
+  const [contextTestMsg, setContextTestMsg] = useState<string | null>(null);
   const d = telemetry.diagnostics;
   const isShowcase =
     telemetry.phase === 'menu' ||
@@ -145,7 +148,7 @@ export const DiagnosticOverlay: React.FC<DiagnosticOverlayProps> = ({
                 : 'bg-[#070910] border-white/10 text-[#6e7e94]'
             }`}
           >
-            {d.bloomActive ? 'Bloom ON' : 'Bloom OFF'}
+            {d.bloomActive ? `Bloom ${Math.round(d.bloomScale * 100)}%` : 'Bloom OFF'}
           </div>
           <div
             className={`py-1 px-1 rounded border ${
@@ -154,11 +157,25 @@ export const DiagnosticOverlay: React.FC<DiagnosticOverlayProps> = ({
                 : 'bg-[#070910] border-white/10 text-[#6e7e94]'
             }`}
           >
-            {d.gtaoActive ? 'GTAO ON' : 'GTAO OFF'}
+            {d.gtaoActive ? `GTAO ${Math.round(d.aoScale * 100)}%` : 'GTAO OFF'}
           </div>
           <div className="py-1 px-1 rounded border bg-[#0b1f18] border-[#00ff9d]/40 text-[#00ff9d]">
             N-Maps: {d.normalMappedMaterials}
           </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-[10px] pt-0.5 text-[#9fb0c4]">
+          <span>
+            VRAM post est.:{' '}
+            <strong className="text-[#eef2f6]">{d.estimatedPostVramMb.toFixed(1)} MB</strong>
+            {d.postFallbackActive ? ' (fallback directo)' : ''}
+          </span>
+          <span>
+            WebGL:{' '}
+            <strong className={d.contextState === 'ready' ? 'text-[#00ff9d]' : 'text-[#ff8da1]'}>
+              {d.contextState}
+            </strong>
+            {d.contextLossCount > 0 ? ` (${d.contextLossCount})` : ''}
+          </span>
         </div>
       </div>
 
@@ -299,6 +316,29 @@ export const DiagnosticOverlay: React.FC<DiagnosticOverlayProps> = ({
         {lastSavedLabel && (
           <div className="text-[10px] font-mono-tech text-[#8f9eb3] text-center">
             Captura solicitada: {lastSavedLabel}
+          </div>
+        )}
+
+        {onSimulateContextLoss && (
+          <button
+            type="button"
+            onClick={() => {
+              const ok = onSimulateContextLoss();
+              setContextTestMsg(
+                ok
+                  ? 'Pérdida WebGL simulada (restaurando en 1.8 s)...'
+                  : 'WEBGL_lose_context no disponible en este navegador.'
+              );
+            }}
+            className="w-full py-1.5 bg-[#1a1118] hover:bg-[#2a1520] border border-[#ff1e42]/35 rounded text-[11px] font-mono-tech text-[#ff9eb0] cursor-pointer transition-colors"
+          >
+            Simular pérdida WebGL (test)
+          </button>
+        )}
+
+        {contextTestMsg && (
+          <div className="text-[10px] font-mono-tech text-[#8f9eb3] text-center">
+            {contextTestMsg}
           </div>
         )}
       </div>

@@ -3,12 +3,15 @@ import {
   Activity,
   ArrowLeft,
   Car,
+  Compass,
   Flag,
   Gamepad2,
   Map as MapIcon,
+  Pencil,
   Play,
   Sliders,
   Sparkles,
+  Trash2,
   Upload,
   Users,
   Volume2,
@@ -24,6 +27,13 @@ import {
 } from '../types/game';
 import { VEHICLE_CATALOG } from '../game/data/vehicles';
 import { TRACK_CATALOG } from '../game/data/tracks';
+import { CustomVehicleMeta } from '../assets3d/CustomVehicleStore';
+import { LanRoomState } from '../types/multiplayer';
+import { LanMultiplayerClient } from '../net/LanMultiplayerClient';
+import { InputManager } from '../controls/InputManager';
+import { MusicPlayer } from '../audio/MusicPlayer';
+import { MultiplayerPanel } from './MultiplayerPanel';
+import { MusicPlayerWidget } from './MusicPlayerWidget';
 
 type MenuSection = 'root' | 'modes' | 'vehicles' | 'tracks' | 'multiplayer' | 'settings';
 
@@ -31,11 +41,28 @@ interface MainMenuOverlayProps {
   phase: GamePhase;
   config: RaceConfig;
   telemetry: TelemetrySnapshot;
+  customVehicles: CustomVehicleMeta[];
+  activeCustomVehicleId: string | null;
+  inputManager: InputManager | null;
+  musicPlayer: MusicPlayer | null;
+  lanClient: LanMultiplayerClient;
+  lanRoom: LanRoomState | null;
+  lanPlayerId: string | null;
+  lanError: string | null;
   onStartQuick: () => void;
+  onStartSplitScreen: (opts: {
+    player2VehicleId: string;
+    player2CustomId?: string | null;
+    botCount: number;
+  }) => void;
   onUpdateConfig: (partial: Partial<RaceConfig>) => void;
   onEnterPrep: () => void;
   onExitPrep: () => void;
   onImportGLB: (file: File) => void;
+  onSelectCustomVehicle: (id: string) => void;
+  onEditCustomVehicle: (id: string) => void;
+  onRenameCustomVehicle: (id: string, name: string) => void;
+  onDeleteCustomVehicle: (id: string) => void;
   onOpenControls: () => void;
   onOpenDiagnostics: () => void;
   onToggleMute: () => void;
@@ -45,18 +72,34 @@ interface MainMenuOverlayProps {
 export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
   config,
   telemetry,
+  customVehicles,
+  activeCustomVehicleId,
+  inputManager,
+  musicPlayer,
+  lanClient,
+  lanRoom,
+  lanPlayerId,
+  lanError,
   onStartQuick,
+  onStartSplitScreen,
   onUpdateConfig,
   onEnterPrep,
   onExitPrep,
   onImportGLB,
+  onSelectCustomVehicle,
+  onEditCustomVehicle,
+  onRenameCustomVehicle,
+  onDeleteCustomVehicle,
   onOpenControls,
   onOpenDiagnostics,
   onToggleMute,
   onUiSound,
 }) => {
   const [section, setSection] = useState<MenuSection>('root');
+  const [multiplayerTab, setMultiplayerTab] = useState<'split' | 'lan'>('split');
   const [standbyMode, setStandbyMode] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedVehicle =
@@ -188,11 +231,11 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
 
           {/* 2..6 Navigation Items */}
           {[
-            { id: 'modes' as MenuSection, label: 'MODOS DE JUEGO', icon: Flag, meta: config.mode === 'race' ? 'Carrera' : 'Práctica' },
+            { id: 'modes' as MenuSection, label: 'MODOS DE JUEGO', icon: Flag, meta: config.mode === 'race' ? '1J · Carrera' : '1J · Práctica' },
             { id: 'vehicles' as MenuSection, label: 'SELECCIÓN DE VEHÍCULO', icon: Car, meta: selectedVehicle.name },
             { id: 'tracks' as MenuSection, label: 'SELECCIÓN DE CIRCUITO', icon: MapIcon, meta: selectedTrack.name },
-            { id: 'multiplayer' as MenuSection, label: 'MULTIJUGADOR', icon: Users, meta: 'LAN' },
-            { id: 'settings' as MenuSection, label: 'CONFIGURACIÓN', icon: Sliders, meta: 'Controles y audio' },
+            { id: 'multiplayer' as MenuSection, label: 'MULTIJUGADOR', icon: Users, meta: 'Local 2P / LAN' },
+            { id: 'settings' as MenuSection, label: 'CONFIGURACIÓN', icon: Sliders, meta: 'Música y controles' },
           ].map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -245,6 +288,48 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                       Configura práctica libre o carrera competitiva contra IA.
                     </p>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiSound('click');
+                      onUpdateConfig({ mode: 'race' });
+                    }}
+                    className={`p-2.5 rounded border text-left transition-colors cursor-pointer ${
+                      config.mode === 'race'
+                        ? 'bg-[#0b1f18] border-[#00ff9d] text-white'
+                        : 'bg-[#0c101b] border-white/10 hover:border-white/25 text-[#c8d4e3]'
+                    }`}
+                  >
+                    <div className="font-display text-xs font-bold">Un jugador</div>
+                    <div className="text-[10px] text-[#8f9eb3] mt-0.5">Carrera vs bots</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiSound('click');
+                      setMultiplayerTab('split');
+                      openSection('multiplayer');
+                    }}
+                    className="p-2.5 rounded border text-left transition-colors cursor-pointer bg-[#0c101b] border-white/10 hover:border-[#00ff9d]/50 text-[#c8d4e3]"
+                  >
+                    <div className="font-display text-xs font-bold text-[#00ff9d]">Local 2P</div>
+                    <div className="text-[10px] text-[#8f9eb3] mt-0.5">Pantalla dividida</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUiSound('click');
+                      setMultiplayerTab('lan');
+                      openSection('multiplayer');
+                    }}
+                    className="p-2.5 rounded border text-left transition-colors cursor-pointer bg-[#0c101b] border-white/10 hover:border-[#00ff9d]/50 text-[#c8d4e3]"
+                  >
+                    <div className="font-display text-xs font-bold">LAN</div>
+                    <div className="text-[10px] text-[#8f9eb3] mt-0.5">Red local Wi-Fi</div>
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -466,9 +551,9 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                   />
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
                   {VEHICLE_CATALOG.map((v) => {
-                    const active = v.id === config.vehicleId;
+                    const active = !activeCustomVehicleId && v.id === config.vehicleId;
                     const topKmh = Math.round(v.physics.maxSpeed * 3.6);
                     const accelPct = Math.round((v.physics.acceleration / 42) * 100);
                     const gripPct = Math.round((v.physics.grip / 11) * 100);
@@ -479,6 +564,7 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                         onClick={() => {
                           onUiSound('click');
                           onUpdateConfig({ vehicleId: v.id });
+                          if (lanRoom) lanClient.setVehicle(v.id, v.name);
                         }}
                         className={`w-full p-4 rounded border text-left transition-colors cursor-pointer ${
                           active
@@ -541,6 +627,121 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                       </button>
                     );
                   })}
+
+                  {/* Persistent IndexedDB Custom .GLB Library */}
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tech text-[#8f9eb3]">
+                      <span>BIBLIOTECA PERSONALIZADA (.GLB)</span>
+                      <span>{customVehicles.length} guardados</span>
+                    </div>
+                    {customVehicles.length === 0 ? (
+                      <div className="text-[11px] text-[#7f92a8] bg-[#0c101b] border border-white/8 rounded px-3 py-2">
+                        Importa modelos <span className="font-mono-tech text-[#00ff9d]">.GLB</span> para guardarlos localmente, orientar su frente (+Z) y reutilizarlos en carreras.
+                      </div>
+                    ) : (
+                      customVehicles.map((cv) => {
+                        const isSelected = activeCustomVehicleId === cv.id;
+                        const isRenaming = renamingId === cv.id;
+                        const kb = Math.max(1, Math.round(cv.sizeBytes / 1024));
+                        return (
+                          <div
+                            key={cv.id}
+                            className={`p-3 rounded border space-y-2 ${
+                              isSelected
+                                ? 'bg-[#0b1f18] border-[#00ff9d]'
+                                : 'bg-[#0c101b] border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              {isRenaming ? (
+                                <form
+                                  className="flex items-center gap-1.5 flex-1"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    onRenameCustomVehicle(cv.id, renameDraft);
+                                    setRenamingId(null);
+                                  }}
+                                >
+                                  <input
+                                    type="text"
+                                    maxLength={42}
+                                    value={renameDraft}
+                                    onChange={(e) => setRenameDraft(e.target.value)}
+                                    autoFocus
+                                    className="flex-1 px-2 py-1 rounded bg-[#070a12] border border-[#00ff9d] text-xs text-[#eef2f6]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="px-2 py-1 rounded bg-[#00ff9d] text-[#05060a] text-[11px] font-bold cursor-pointer"
+                                  >
+                                    OK
+                                  </button>
+                                </form>
+                              ) : (
+                                <div className="min-w-0">
+                                  <div className="font-display text-sm font-bold text-[#eef2f6] truncate">
+                                    {cv.name}
+                                  </div>
+                                  <div className="text-[10px] font-mono-tech text-[#8f9eb3]">
+                                    Eje {cv.normalization.forwardAxis.toUpperCase()} · {Math.round(cv.normalization.yawOffsetDeg)}° · {cv.normalization.scaleMultiplier.toFixed(2)}× · {kb} KB
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUiSound('click');
+                                  onSelectCustomVehicle(cv.id);
+                                }}
+                                className={`px-2.5 py-1 rounded border font-mono-tech cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#00ff9d] text-[#05060a] border-[#00ff9d] font-bold'
+                                    : 'bg-[#121726] hover:bg-[#1a2236] border-white/15 text-[#eef2f6]'
+                                }`}
+                              >
+                                {isSelected ? 'Activo' : 'Usar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUiSound('click');
+                                  onEditCustomVehicle(cv.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#121726] hover:bg-[#1a2236] border border-white/15 text-[#dce4ee] cursor-pointer"
+                              >
+                                <Compass className="w-3 h-3 text-[#00ff9d]" />
+                                <span>Orientar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingId(cv.id);
+                                  setRenameDraft(cv.name);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#121726] hover:bg-[#1a2236] border border-white/15 text-[#dce4ee] cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Renombrar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUiSound('back');
+                                  onDeleteCustomVehicle(cv.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#230912] hover:bg-[#340d1b] border border-[#ff1e42]/40 text-[#ff8da1] cursor-pointer ml-auto"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </>
             )}
@@ -602,36 +803,21 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
             )}
 
             {section === 'multiplayer' && (
-              <>
-                <div className="border-b border-white/10 pb-3">
-                  <h2 className="font-display text-lg font-bold text-[#eef2f6]">
-                    Multijugador LAN
-                  </h2>
-                  <p className="text-xs text-[#8f9eb3]">
-                    Arquitectura de participantes compartida lista para la Etapa 3.
-                  </p>
-                </div>
-
-                <div className="space-y-3 text-xs text-[#c8d4e3] leading-relaxed">
-                  <p>
-                    El sistema unificado de corredores (<span className="font-mono-tech text-[#00ff9d]">RaceDirector</span>)
-                    ya coordina humanos y bots IA bajo las mismas reglas de parrilla, vueltas y clasificación.
-                  </p>
-                  <p className="text-[#9fb0c4]">
-                    En la <strong className="text-[#eef2f6]">Etapa 3</strong> se habilitarán las salas LAN por código mediante WebSocket (<span className="font-mono-tech">/ws/multiplayer</span>) para competir en red local entre dispositivos, manteniendo la compatibilidad con teclado, mando Xbox y volante móvil por QR.
-                  </p>
-                </div>
-
-                <div className="flex justify-end pt-2 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => openSection('modes')}
-                    className="px-4 py-2 bg-[#121726] hover:bg-[#1a2236] border border-white/15 rounded text-xs font-medium text-[#eef2f6] cursor-pointer"
-                  >
-                    Jugar Carrera vs IA ahora
-                  </button>
-                </div>
-              </>
+              <MultiplayerPanel
+                initialTab={multiplayerTab}
+                config={config}
+                customVehicles={customVehicles}
+                activeCustomVehicleId={activeCustomVehicleId}
+                inputManager={inputManager}
+                lanClient={lanClient}
+                lanRoom={lanRoom}
+                lanPlayerId={lanPlayerId}
+                lanError={lanError}
+                onUpdateConfig={onUpdateConfig}
+                onSelectCustomVehicle={onSelectCustomVehicle}
+                onStartSplitScreen={onStartSplitScreen}
+                onUiSound={onUiSound}
+              />
             )}
 
             {section === 'settings' && (
@@ -661,18 +847,20 @@ export const MainMenuOverlay: React.FC<MainMenuOverlayProps> = ({
                     <span className="text-xs font-mono-tech text-[#00ff9d]">Abrir</span>
                   </button>
 
+                  <MusicPlayerWidget musicPlayer={musicPlayer} />
+
                   <button
                     type="button"
                     onClick={onToggleMute}
-                    className="w-full flex items-center justify-between px-4 py-3 bg-[#0c101b] hover:bg-[#141a2b] border border-white/12 rounded text-left cursor-pointer"
+                    className="w-full flex items-center justify-between px-4 py-2.5 bg-[#0c101b] hover:bg-[#141a2b] border border-white/12 rounded text-left cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2.5 text-sm font-medium text-[#eef2f6]">
+                    <span className="inline-flex items-center gap-2.5 text-xs font-medium text-[#eef2f6]">
                       {telemetry.audioEnabled ? (
                         <Volume2 className="w-4 h-4 text-[#00ff9d]" />
                       ) : (
                         <VolumeX className="w-4 h-4 text-[#ff1e42]" />
                       )}
-                      <span>Sonido y banda sonora dinámica</span>
+                      <span>Audio general (Silencio rápido · M)</span>
                     </span>
                     <span className="text-xs font-mono-tech text-[#9fb0c4]">
                       {telemetry.audioEnabled ? 'Activo' : 'Silenciado'}

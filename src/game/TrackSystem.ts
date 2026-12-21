@@ -18,6 +18,17 @@ export interface NearestTrackSample {
   distanceSq: number;
 }
 
+export interface TrackSurfaceSample {
+  frame: TrackFrame;
+  segmentT: number;
+  surfaceY: number;
+  surfaceUp: THREE.Vector3;
+  tangent: THREE.Vector3;
+  right: THREE.Vector3;
+  lateralOffset: number;
+  distanceSq: number;
+}
+
 export interface CorruptObstacle {
   frameIndex: number;
   lateralOffset: number;
@@ -201,14 +212,14 @@ export class TrackSystem {
       roughnessMap: textures.asphaltRoughnessMap,
       normalMap: textures.asphaltNormalMap,
       normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.48,
-      metalness: 0.16,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.18,
+      roughness: 0.56,
+      metalness: 0.14,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.26,
       clearcoatRoughnessMap: textures.asphaltRoughnessMap,
       clearcoatNormalMap: textures.asphaltNormalMap,
       clearcoatNormalScale: new THREE.Vector2(0.16, 0.16),
-      envMapIntensity: 1.35,
+      envMapIntensity: 0.82,
     });
 
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -228,17 +239,17 @@ export class TrackSystem {
       color: 0x2c3444,
       normalMap: textures.concreteNormalMap,
       normalScale: new THREE.Vector2(0.65, 0.65),
-      roughness: 0.78,
-      metalness: 0.16,
-      envMapIntensity: 1.05,
+      roughness: 0.82,
+      metalness: 0.14,
+      envMapIntensity: 0.72,
     });
 
     const leftWall = new THREE.Mesh(
-      this.buildSideWallGeometry(barrierHalfOffset, barrierWidth, barrierHeight),
+      this.buildSideWallGeometry(barrierHalfOffset, barrierWidth, barrierHeight, 0, true),
       barrierMat
     );
     const rightWall = new THREE.Mesh(
-      this.buildSideWallGeometry(-barrierHalfOffset, barrierWidth, barrierHeight),
+      this.buildSideWallGeometry(-barrierHalfOffset, barrierWidth, barrierHeight, 0, false),
       barrierMat
     );
     leftWall.castShadow = true;
@@ -248,11 +259,11 @@ export class TrackSystem {
     this.group.add(leftWall, rightWall);
 
     const leftRailStrip = new THREE.Mesh(
-      this.buildSideWallGeometry(halfW + 0.22, 0.09, 0.08, 0.66),
+      this.buildSideWallGeometry(halfW + 0.22, 0.09, 0.08, 0.66, true),
       this.leftRailMat
     );
     const rightRailStrip = new THREE.Mesh(
-      this.buildSideWallGeometry(-(halfW + 0.22), 0.09, 0.08, 0.66),
+      this.buildSideWallGeometry(-(halfW + 0.22), 0.09, 0.08, 0.66, false),
       this.rightRailMat
     );
     this.group.add(leftRailStrip, rightRailStrip);
@@ -445,7 +456,8 @@ export class TrackSystem {
     centerLateral: number,
     width: number,
     height: number,
-    baseOffsetY = 0
+    baseOffsetY = 0,
+    _isLeft = true
   ): THREE.BufferGeometry {
     const N = this.sampleCount;
     const hw = width * 0.5;
@@ -479,9 +491,12 @@ export class TrackSystem {
 
       if (i < N) {
         const n = base + 4;
-        indices.push(base + 0, base + 1, n + 0, base + 1, n + 1, n + 0);
-        indices.push(base + 1, base + 2, n + 1, base + 2, n + 2, n + 1);
-        indices.push(base + 0, n + 0, base + 3, base + 3, n + 0, n + 3);
+        // Top face (+up): (p0->n0) x (p0->p1) = (+tan) x (-right) = +up
+        indices.push(base + 0, n + 0, base + 1, base + 1, n + 0, n + 1);
+        // -right face: (p1->p2) x (p1->n1) = (-up) x (+tan) = -right
+        indices.push(base + 1, n + 1, base + 2, base + 2, n + 1, n + 2);
+        // +right face: (p0->p3) x (p0->n0) = (-up) x (+tan) -> reverse order for +right
+        indices.push(base + 0, base + 3, n + 0, base + 3, n + 3, n + 0);
       }
     }
 
@@ -602,6 +617,62 @@ export class TrackSystem {
       frame,
       lateralOffset,
       distanceSq: bestDistSq,
+    };
+  }
+
+  private readonly _surfUp = new THREE.Vector3();
+  private readonly _surfTan = new THREE.Vector3();
+  private readonly _surfRight = new THREE.Vector3();
+
+  /**
+   * Projects a world XZ position onto the continuous spline segment between adjacent frames
+   * so vehicle elevation (Y) and ground normal match the rendered road triangles with zero sinking.
+   */
+  public sampleSurfaceAt(position: THREE.Vector3, hintIndex?: number): TrackSurfaceSample {
+    const nearest = this.findNearestFrame(position, hintIndex);
+    const N = this.frames.length;
+    const f0 = nearest.frame;
+    const relX = position.x - f0.position.x;
+    const relZ = position.z - f0.position.z;
+    const along = relX * f0.tangent.x + relZ * f0.tangent.z;
+
+    let fA: TrackFrame;
+    let fB: TrackFrame;
+    if (along >= 0) {
+      fA = f0;
+      fB = this.frames[(f0.index + 1) % N];
+    } else {
+      fA = this.frames[(f0.index - 1 + N) % N];
+      fB = f0;
+    }
+
+    const segDx = fB.position.x - fA.position.x;
+    const segDz = fB.position.z - fA.position.z;
+    const segLenSq = Math.max(0.0001, segDx * segDx + segDz * segDz);
+    const segT = THREE.MathUtils.clamp(
+      ((position.x - fA.position.x) * segDx + (position.z - fA.position.z) * segDz) / segLenSq,
+      0,
+      1
+    );
+
+    const surfaceY = THREE.MathUtils.lerp(fA.position.y, fB.position.y, segT);
+    this._surfUp.copy(fA.up).lerp(fB.up, segT).normalize();
+    this._surfTan.copy(fA.tangent).lerp(fB.tangent, segT).normalize();
+    this._surfRight.copy(fA.right).lerp(fB.right, segT).normalize();
+
+    const cx = THREE.MathUtils.lerp(fA.position.x, fB.position.x, segT);
+    const cz = THREE.MathUtils.lerp(fA.position.z, fB.position.z, segT);
+    const lateralOffset = (position.x - cx) * this._surfRight.x + (position.z - cz) * this._surfRight.z;
+
+    return {
+      frame: f0,
+      segmentT: segT,
+      surfaceY,
+      surfaceUp: this._surfUp,
+      tangent: this._surfTan,
+      right: this._surfRight,
+      lateralOffset,
+      distanceSq: nearest.distanceSq,
     };
   }
 }

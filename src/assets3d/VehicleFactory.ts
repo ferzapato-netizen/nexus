@@ -25,21 +25,21 @@ export function buildProceduralVehicle(
   const { visuals, physics } = spec;
   const isSpectre = visuals.archetype === 'spectre';
 
-  // --- Calibrated PBR Materials (true separation across paint, carbon, metal, rubber, and glass) ---
+  // --- Calibrated PBR Materials (rich saturated obsidian/crimson separation without white blowout) ---
   const bodyPaintMat = new THREE.MeshPhysicalMaterial({
     color: visuals.bodyColor,
-    metalness: isSpectre ? 0.78 : 0.70,
-    roughness: isSpectre ? 0.22 : 0.30,
-    clearcoat: isSpectre ? 0.94 : 0.78,
-    clearcoatRoughness: isSpectre ? 0.08 : 0.14,
-    envMapIntensity: isSpectre ? 1.50 : 1.45,
+    metalness: isSpectre ? 0.62 : 0.56,
+    roughness: isSpectre ? 0.34 : 0.40,
+    clearcoat: isSpectre ? 0.65 : 0.52,
+    clearcoatRoughness: isSpectre ? 0.16 : 0.22,
+    envMapIntensity: isSpectre ? 0.68 : 0.58,
   });
 
   const secondaryArmorMat = new THREE.MeshStandardMaterial({
     color: visuals.secondaryColor,
-    metalness: 0.82,
-    roughness: 0.42,
-    envMapIntensity: 1.15,
+    metalness: 0.72,
+    roughness: 0.48,
+    envMapIntensity: 0.65,
   });
 
   const carbonMat = new THREE.MeshStandardMaterial({
@@ -48,21 +48,21 @@ export function buildProceduralVehicle(
     normalMap: textures.carbonNormalMap,
     normalScale: new THREE.Vector2(0.55, 0.55),
     metalness: 0.22,
-    roughness: 0.58,
-    envMapIntensity: 0.95,
+    roughness: 0.62,
+    envMapIntensity: 0.55,
   });
 
   const canopyGlassMat = new THREE.MeshPhysicalMaterial({
     color: visuals.glassTint,
     metalness: 0.08,
-    roughness: 0.04,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    ior: 1.62,
+    roughness: 0.08,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.08,
+    ior: 1.56,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.80,
     depthWrite: false,
-    envMapIntensity: 1.50,
+    envMapIntensity: 0.82,
   });
 
   const cockpitInteriorMat = new THREE.MeshStandardMaterial({
@@ -74,19 +74,19 @@ export function buildProceduralVehicle(
   const lensCoverMat = new THREE.MeshPhysicalMaterial({
     color: 0xcbdcf0,
     metalness: 0.04,
-    roughness: 0.04,
-    clearcoat: 1.0,
+    roughness: 0.08,
+    clearcoat: 0.80,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.34,
     depthWrite: false,
-    envMapIntensity: 1.35,
+    envMapIntensity: 0.72,
   });
 
   const metallicRimMat = new THREE.MeshStandardMaterial({
-    color: 0x8e9db5,
-    metalness: 0.90,
-    roughness: 0.22,
-    envMapIntensity: 1.30,
+    color: 0x7d8ca3,
+    metalness: 0.86,
+    roughness: 0.28,
+    envMapIntensity: 0.78,
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
@@ -94,57 +94,57 @@ export function buildProceduralVehicle(
     normalMap: textures.tireNormalMap,
     normalScale: new THREE.Vector2(0.7, 0.7),
     metalness: 0.03,
-    roughness: 0.90,
-    envMapIntensity: 0.65,
+    roughness: 0.92,
+    envMapIntensity: 0.45,
   });
 
   const caliperMat = new THREE.MeshStandardMaterial({
     color: visuals.tailEmissive,
     metalness: 0.52,
-    roughness: 0.32,
+    roughness: 0.34,
   });
 
-  // Saturated accents tuned for crisp optical halo under Bloom threshold 1.22 without blowout
+  // Saturated accents tuned for crisp optical halo under Bloom threshold 1.45 without blowout
   const accentEmissiveMat = new THREE.MeshStandardMaterial({
     color: visuals.accentEmissive,
     emissive: visuals.accentEmissive,
-    emissiveIntensity: 1.42,
-    roughness: 0.22,
+    emissiveIntensity: 1.25,
+    roughness: 0.24,
     metalness: 0.1,
   });
 
   const rimAccentMat = new THREE.MeshStandardMaterial({
     color: visuals.rimAccentEmissive,
     emissive: visuals.rimAccentEmissive,
-    emissiveIntensity: 1.28,
-    roughness: 0.22,
+    emissiveIntensity: 1.15,
+    roughness: 0.24,
   });
 
   const crimsonTrimMat = new THREE.MeshStandardMaterial({
     color: visuals.tailEmissive,
     emissive: visuals.tailEmissive,
-    emissiveIntensity: 1.26,
-    roughness: 0.25,
+    emissiveIntensity: 1.18,
+    roughness: 0.26,
   });
 
   const headlightMat = new THREE.MeshStandardMaterial({
     color: visuals.headlightColor,
     emissive: visuals.headlightColor,
-    emissiveIntensity: 1.85,
-    roughness: 0.08,
+    emissiveIntensity: 1.55,
+    roughness: 0.10,
   });
 
   const tailLightMat = new THREE.MeshStandardMaterial({
     color: visuals.tailEmissive,
     emissive: visuals.tailEmissive,
-    emissiveIntensity: 1.78,
-    roughness: 0.15,
+    emissiveIntensity: 1.58,
+    roughness: 0.16,
   });
 
   const thrusterCoreMat = new THREE.MeshStandardMaterial({
     color: isSpectre ? 0xff4028 : 0xff6b2c,
     emissive: isSpectre ? 0xff2846 : 0xff7030,
-    emissiveIntensity: 1.70,
+    emissiveIntensity: 1.52,
     roughness: 0.22,
   });
 
@@ -725,6 +725,22 @@ export function buildProceduralVehicle(
   discGeo.dispose();
   rotorBellGeo.dispose();
 
+  // Lightweight pooled wireframe glitch shell activated only during Corrupt Reality bursts
+  const shellGeo = new THREE.BoxGeometry(2.26, 1.16, 4.86);
+  const shellMat = new THREE.MeshBasicMaterial({
+    color: 0x00ff9d,
+    wireframe: true,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const corruptionShell = new THREE.Mesh(shellGeo, shellMat);
+  corruptionShell.name = 'corruption_shell';
+  corruptionShell.position.set(0, 0.64, -0.02);
+  corruptionShell.visible = false;
+  corruptionShell.userData.skipGtao = true;
+  chassisGroup.add(corruptionShell);
+
   return {
     root,
     chassisGroup,
@@ -740,5 +756,9 @@ export function buildProceduralVehicle(
     },
     tailLightMaterials: [tailLightMat],
     thrusterMeshes,
+    bodyPaintMaterials: [bodyPaintMat, secondaryArmorMat],
+    accentEmissiveMaterials: [accentEmissiveMat, rimAccentMat, crimsonTrimMat],
+    corruptionShell,
   };
 }
+

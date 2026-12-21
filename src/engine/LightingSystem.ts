@@ -30,12 +30,12 @@ export class LightingSystem {
     this.fog = new THREE.FogExp2(0x1a2333, 0.0028);
     scene.fog = this.fog;
 
-    // Balanced overcast hemisphere fill so shadowed concrete, barriers, and car sides stay legible
-    this.hemiLight = new THREE.HemisphereLight(0x7d96ba, 0x1a2130, 1.28);
+    // Balanced overcast hemisphere fill so shadowed concrete, barriers, and car sides stay legible without washing out paint
+    this.hemiLight = new THREE.HemisphereLight(0x6e85a8, 0x151b28, 0.82);
     scene.add(this.hemiLight);
 
-    // Primary moonlight/skylight directional key (crisp form contrast without clipping)
-    this.keyLight = new THREE.DirectionalLight(0xe3eeff, 2.55);
+    // Primary moonlight/skylight directional key (crisp form contrast without white clipping)
+    this.keyLight = new THREE.DirectionalLight(0xd9e6fa, 1.55);
     this.keyLight.position.copy(_sunOffset);
 
     const d = 40;
@@ -52,18 +52,18 @@ export class LightingSystem {
     scene.add(this.keyLight.target);
 
     // Architectural & haunch separation rim light
-    this.rimLight = new THREE.DirectionalLight(0x8c7ad4, 1.15);
+    this.rimLight = new THREE.DirectionalLight(0x7c6bc4, 0.72);
     this.rimLight.position.set(-42, 28, 48);
     scene.add(this.rimLight);
 
-    // Long-throw road-illuminating headlight beam: reads tarmac & barriers 75m+ ahead without white screen glare
-    this.headlightSpot = new THREE.SpotLight(0xeaf2ff, 48, 115, Math.PI * 0.25, 0.85, 1.05);
+    // Long-throw road-illuminating headlight beam: reads tarmac & barriers ahead without blinding glare
+    this.headlightSpot = new THREE.SpotLight(0xe0ebff, 24, 105, Math.PI * 0.24, 0.85, 1.15);
     this.headlightSpot.castShadow = false;
     scene.add(this.headlightSpot);
     scene.add(this.headlightSpot.target);
 
     // Subtle local sky-bounce fill above the player car so wheels, aero, and flanks remain distinct inside tunnels
-    this.carReadFill = new THREE.PointLight(0x7ea0cc, 2.2, 16, 1.6);
+    this.carReadFill = new THREE.PointLight(0x6c8cb8, 0.85, 15, 1.8);
     this.carReadFill.castShadow = false;
     scene.add(this.carReadFill);
 
@@ -73,12 +73,35 @@ export class LightingSystem {
   public applyQuality(shadowMapSize: 0 | 1024 | 2048): void {
     this.shadowsEnabled = shadowMapSize > 0;
     this.keyLight.castShadow = this.shadowsEnabled;
-    if (this.shadowsEnabled && this.keyLight.shadow.mapSize.x !== shadowMapSize) {
+    if (!this.shadowsEnabled) {
+      if (this.keyLight.shadow.map) {
+        this.keyLight.shadow.map.dispose();
+        this.keyLight.shadow.map = null;
+      }
+      return;
+    }
+    if (this.keyLight.shadow.mapSize.x !== shadowMapSize) {
       this.keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
       if (this.keyLight.shadow.map) {
         this.keyLight.shadow.map.dispose();
         this.keyLight.shadow.map = null;
       }
+    }
+    this.keyLight.shadow.needsUpdate = true;
+  }
+
+  public rebuildShadowMap(shadowMapSize: 0 | 1024 | 2048): void {
+    if (this.keyLight.shadow.map) {
+      this.keyLight.shadow.map.dispose();
+      this.keyLight.shadow.map = null;
+    }
+    this.applyQuality(shadowMapSize);
+  }
+
+  public dispose(): void {
+    if (this.keyLight.shadow.map) {
+      this.keyLight.shadow.map.dispose();
+      this.keyLight.shadow.map = null;
     }
   }
 
@@ -114,6 +137,6 @@ export class LightingSystem {
     this.hemiLight.color.copy(_stableHemiSky).lerp(_corruptHemiSky, realityBlend);
     this.hemiLight.groundColor.copy(_stableHemiGround).lerp(_corruptHemiGround, realityBlend);
     this.rimLight.color.copy(_stableRimColor).lerp(_corruptRimColor, realityBlend);
-    this.rimLight.intensity = THREE.MathUtils.lerp(1.15, 1.35, realityBlend);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.72, 0.92, realityBlend);
   }
 }

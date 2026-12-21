@@ -2,10 +2,37 @@ import {
   ControlModality,
   InputActionEvents,
   MobilePairingInfo,
+  SplitPlayerInputSource,
+  SplitScreenControlConfig,
   UnifiedVehicleInput,
 } from '../types/controls';
 import { KeyboardController } from './KeyboardController';
 import { GamepadController } from './GamepadController';
+
+const SPLIT_CTRL_STORAGE_KEY = 'nexus_split_controls_v1';
+
+const SPLIT_SOURCE_OPTIONS: SplitPlayerInputSource[] = [
+  'kb-wasd',
+  'kb-arrows',
+  'gamepad-0',
+  'gamepad-1',
+  'mobile',
+];
+
+export function formatSplitInputLabel(source: SplitPlayerInputSource): string {
+  switch (source) {
+    case 'kb-wasd':
+      return 'Teclado WASD';
+    case 'kb-arrows':
+      return 'Teclado Flechas';
+    case 'gamepad-0':
+      return 'Mando 1';
+    case 'gamepad-1':
+      return 'Mando 2';
+    case 'mobile':
+      return 'Teléfono QR';
+  }
+}
 
 const EMPTY_VEHICLE_INPUT: UnifiedVehicleInput = {
   throttle: 0,
@@ -53,10 +80,66 @@ export class InputManager {
 
   private pairingListeners = new Set<(info: MobilePairingInfo) => void>();
   private modalityListeners = new Set<(modality: ControlModality) => void>();
+  private splitConfig: SplitScreenControlConfig;
 
   constructor() {
     this.keyboard = new KeyboardController();
     this.gamepad = new GamepadController();
+    this.splitConfig = this.loadSplitConfig();
+  }
+
+  private loadSplitConfig(): SplitScreenControlConfig {
+    const fallback: SplitScreenControlConfig = {
+      p1Source: 'kb-wasd',
+      p2Source: 'kb-arrows',
+    };
+    try {
+      const raw = localStorage.getItem(SPLIT_CTRL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SplitScreenControlConfig>;
+        const p1 = SPLIT_SOURCE_OPTIONS.includes(parsed.p1Source as SplitPlayerInputSource)
+          ? (parsed.p1Source as SplitPlayerInputSource)
+          : fallback.p1Source;
+        const p2 = SPLIT_SOURCE_OPTIONS.includes(parsed.p2Source as SplitPlayerInputSource)
+          ? (parsed.p2Source as SplitPlayerInputSource)
+          : fallback.p2Source;
+        if (p1 !== p2) return { p1Source: p1, p2Source: p2 };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  }
+
+  private saveSplitConfig(): void {
+    try {
+      localStorage.setItem(SPLIT_CTRL_STORAGE_KEY, JSON.stringify(this.splitConfig));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public getSplitControlConfig(): SplitScreenControlConfig {
+    return { ...this.splitConfig };
+  }
+
+  public setSplitControlSource(player: 'p1' | 'p2', nextSource: SplitPlayerInputSource): SplitScreenControlConfig {
+    const other: 'p1' | 'p2' = player === 'p1' ? 'p2' : 'p1';
+    const currentOther = player === 'p1' ? this.splitConfig.p2Source : this.splitConfig.p1Source;
+    const prevSelf = player === 'p1' ? this.splitConfig.p1Source : this.splitConfig.p2Source;
+
+    // Anti-collision guard: swap cleanly if user picks the source already assigned to the other player
+    const updated: SplitScreenControlConfig =
+      player === 'p1'
+        ? { p1Source: nextSource, p2Source: nextSource === currentOther ? prevSelf : currentOther }
+        : { p1Source: nextSource === currentOther ? prevSelf : currentOther, p2Source: nextSource };
+    if (updated.p1Source === updated.p2Source) {
+      const fallback = SPLIT_SOURCE_OPTIONS.find((s) => s !== nextSource) ?? 'kb-arrows';
+      updated[other === 'p1' ? 'p1Source' : 'p2Source'] = fallback;
+    }
+    this.splitConfig = updated;
+    this.saveSplitConfig();
+    return this.getSplitControlConfig();
   }
 
   public getActiveModality(): ControlModality {
@@ -356,9 +439,87 @@ export class InputManager {
     return { ...this.latestInput };
   }
 
+  private readSplitSource(source: SplitPlayerInputSource): {
+    input: UnifiedVehicleInput;
+    actions: InputActionEvents;
+  } {
+    switch (source) {
+      case 'kb-wasd':
+        return { input: this.keyboard.readPlayer1Input(), actions: { ...EMPTY_ACTIONS } };
+      case 'kb-arrows':
+        return { input: this.keyboard.readPlayer2Input(), actions: { ...EMPTY_ACTIONS } };
+      case 'gamepad-0': {
+        const res = this.gamepad.pollAtSlot(0);
+        return { input: res.input, actions: res.actions };
+      }
+      case 'gamepad-1': {
+        const res = this.gamepad.pollAtSlot(1);
+        return { input: res.input, actions: res.actions };
+      }
+      case 'mobile': {
+        const actions = { ...this.mobileActions };
+        this.mobileActions = { ...EMPTY_ACTIONS };
+        if (this.pairingInfo.status !== 'paired') {
+          return { input: { ...EMPTY_VEHICLE_INPUT }, actions };
+        }
+        return { input: { ...this.mobileInput }, actions };
+      }
+    }
+  }
+
+  /**
+   * Reads strictly isolated inputs for Local 2-Player Split-Screen using each player's assigned source.
+   * Supports Keyboard+Keyboard (WASD/Arrows), Keyboard+Gamepad, Gamepad 1+Gamepad 2, and Mobile QR.
+   */
+  public pollSplitScreen(overrideConfig?: SplitScreenControlConfig): {
+    p1: UnifiedVehicleInput;
+    p2: UnifiedVehicleInput;
+    p1Label: string;
+    p2Label: string;
+    actions: InputActionEvents;
+  } {
+    const cfg = overrideConfig ?? this.splitConfig;
+    const kbActions = this.keyboard.consumeActions();
+    const resP1 = this.readSplitSource(cfg.p1Source);
+    const resP2 =
+      cfg.p2Source === cfg.p1Source
+        ? { input: { ...EMPTY_VEHICLE_INPUT }, actions: { ...EMPTY_ACTIONS } }
+        : this.readSplitSource(cfg.p2Source);
+
+    // Clear stale mobile actions if neither player uses mobile
+    if (cfg.p1Source !== 'mobile' && cfg.p2Source !== 'mobile') {
+      this.mobileActions = { ...EMPTY_ACTIONS };
+    }
+
+    const actions: InputActionEvents = {
+      pause: kbActions.pause || resP1.actions.pause || resP2.actions.pause,
+      camera: kbActions.camera || resP1.actions.camera,
+      reality: kbActions.reality || resP1.actions.reality || resP2.actions.reality,
+      reset: kbActions.reset || resP1.actions.reset,
+    };
+
+    this.latestInput = { ...resP1.input };
+    return {
+      p1: resP1.input,
+      p2: resP2.input,
+      p1Label: formatSplitInputLabel(cfg.p1Source),
+      p2Label: formatSplitInputLabel(cfg.p2Source),
+      actions,
+    };
+  }
+
   public triggerImpactFeedback(intensity: number): void {
     if (this.activeModality === 'xbox') {
       this.gamepad.triggerVibration(intensity * 0.85, intensity * 0.45, 130);
+    }
+  }
+
+  public triggerPlayerImpactFeedback(player: 'p1' | 'p2', intensity: number): void {
+    const source = player === 'p1' ? this.splitConfig.p1Source : this.splitConfig.p2Source;
+    if (source === 'gamepad-0') {
+      this.gamepad.triggerVibrationAtSlot(0, intensity * 0.85, intensity * 0.45, 130);
+    } else if (source === 'gamepad-1') {
+      this.gamepad.triggerVibrationAtSlot(1, intensity * 0.85, intensity * 0.45, 130);
     }
   }
 

@@ -11,6 +11,14 @@ export type ShowcaseCameraAngle =
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
+export type WebGLContextState = 'ready' | 'lost' | 'restoring' | 'failed';
+
+export interface WebGLContextStatus {
+  state: WebGLContextState;
+  lossCount: number;
+  reason?: string;
+}
+
 export type GamePhase =
   | 'menu'
   | 'prep'
@@ -167,6 +175,12 @@ export interface RenderDiagnosticsSnapshot {
   normalMappedMaterials: number;
   gpuRenderer: string;
   showcaseAngle: ShowcaseCameraAngle;
+  contextState: WebGLContextState;
+  contextLossCount: number;
+  bloomScale: number;
+  aoScale: number;
+  estimatedPostVramMb: number;
+  postFallbackActive: boolean;
 }
 
 export interface TelemetrySnapshot {
@@ -212,6 +226,25 @@ export interface TelemetrySnapshot {
   graphicsQuality: GraphicsQuality;
   diagnostics: RenderDiagnosticsSnapshot;
   results: RaceResultsSummary | null;
+  splitScreen: boolean;
+  lanRoomCode: string | null;
+  player1InputLabel?: string;
+  player1Finished?: boolean;
+  player2?: {
+    vehicleName: string;
+    speedKmh: number;
+    gear: number;
+    lap: number;
+    checkpoint: number;
+    trackProgress: number;
+    rank: number;
+    isDrifting: boolean;
+    wrongWay: boolean;
+    finished: boolean;
+    finishTimeMs: number | null;
+    bestLapMs: number | null;
+    inputLabel: string;
+  };
 }
 
 export interface ControlInputState {

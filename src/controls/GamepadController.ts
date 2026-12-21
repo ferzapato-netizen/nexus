@@ -1,4 +1,5 @@
 import {
+  ConnectedGamepadInfo,
   DEFAULT_GAMEPAD_SETTINGS,
   GamepadButtonBindings,
   GamepadSettings,
@@ -28,12 +29,13 @@ interface ExtendedGamepad extends Omit<Gamepad, 'vibrationActuator'> {
 export class GamepadController {
   private settings: GamepadSettings;
   private activeIndex: number | null = null;
-  private prevButtons: boolean[] = [];
+  private prevButtonsByIndex = new Map<number, boolean[]>();
   private statusListeners = new Set<(status: GamepadStatus) => void>();
   private lastStatus: GamepadStatus = {
     connected: false,
     id: null,
     vibrationSupported: false,
+    connectedPads: [],
   };
   private rebindCallback: ((btnIndex: number) => void) | null = null;
 
@@ -111,56 +113,88 @@ export class GamepadController {
 
   public onStatusChange(listener: (status: GamepadStatus) => void): () => void {
     this.statusListeners.add(listener);
-    listener(this.lastStatus);
+    listener(this.getStatus());
     return () => this.statusListeners.delete(listener);
   }
 
+  public getConnectedGamepads(): ConnectedGamepadInfo[] {
+    const pads = navigator.getGamepads?.() ?? [];
+    const list: ConnectedGamepadInfo[] = [];
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i] as ExtendedGamepad | null;
+      if (gp && gp.connected) {
+        list.push({
+          index: gp.index,
+          id: gp.id || `Mando ${gp.index + 1}`,
+          vibrationSupported: Boolean(gp.vibrationActuator?.playEffect),
+        });
+      }
+    }
+    return list;
+  }
+
   public getStatus(): GamepadStatus {
-    return { ...this.lastStatus };
+    return {
+      ...this.lastStatus,
+      connectedPads: [...this.lastStatus.connectedPads],
+    };
+  }
+
+  private refreshStatus(): void {
+    const list = this.getConnectedGamepads();
+    if (list.length === 0) {
+      this.activeIndex = null;
+      this.lastStatus = {
+        connected: false,
+        id: null,
+        vibrationSupported: false,
+        connectedPads: [],
+      };
+    } else {
+      const active = list.find((p) => p.index === this.activeIndex) ?? list[0];
+      this.activeIndex = active.index;
+      this.lastStatus = {
+        connected: true,
+        id: active.id,
+        vibrationSupported: active.vibrationSupported,
+        connectedPads: list,
+      };
+    }
+    this.statusListeners.forEach((fn) => fn(this.getStatus()));
   }
 
   private scanExistingGamepads(): void {
-    const pads = navigator.getGamepads?.() ?? [];
-    for (let i = 0; i < pads.length; i++) {
-      const gp = pads[i];
-      if (gp && gp.connected) {
-        this.activeIndex = gp.index;
-        this.emitStatus(gp as ExtendedGamepad);
-        return;
-      }
-    }
+    this.refreshStatus();
   }
 
   private handleConnected = (e: GamepadEvent): void => {
-    this.activeIndex = e.gamepad.index;
-    this.prevButtons = [];
-    this.emitStatus(e.gamepad as ExtendedGamepad);
+    if (this.activeIndex === null) {
+      this.activeIndex = e.gamepad.index;
+    }
+    this.prevButtonsByIndex.delete(e.gamepad.index);
+    this.refreshStatus();
   };
 
   private handleDisconnected = (e: GamepadEvent): void => {
+    this.prevButtonsByIndex.delete(e.gamepad.index);
     if (this.activeIndex === e.gamepad.index) {
       this.activeIndex = null;
-      this.prevButtons = [];
-      this.scanExistingGamepads();
-      if (this.activeIndex === null) {
-        this.lastStatus = {
-          connected: false,
-          id: null,
-          vibrationSupported: false,
-        };
-        this.statusListeners.forEach((fn) => fn(this.lastStatus));
-      }
     }
+    this.refreshStatus();
   };
 
-  private emitStatus(gp: ExtendedGamepad): void {
-    const vibrationSupported = Boolean(gp.vibrationActuator?.playEffect);
-    this.lastStatus = {
-      connected: true,
-      id: gp.id,
-      vibrationSupported,
-    };
-    this.statusListeners.forEach((fn) => fn(this.lastStatus));
+  private getGamepadAtSlot(slotIndex: number): ExtendedGamepad | null {
+    const pads = navigator.getGamepads?.();
+    if (!pads) return null;
+    // Match exact browser index first, or nth connected gamepad (e.g. slot 0 -> first connected, slot 1 -> second)
+    const connected: ExtendedGamepad[] = [];
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i] as ExtendedGamepad | null;
+      if (gp && gp.connected) {
+        connected.push(gp);
+      }
+    }
+    return connected[slotIndex] ?? null;
   }
 
   private getActiveGamepad(): ExtendedGamepad | null {
@@ -169,14 +203,7 @@ export class GamepadController {
     if (this.activeIndex !== null && pads[this.activeIndex]?.connected) {
       return pads[this.activeIndex] as ExtendedGamepad;
     }
-    for (let i = 0; i < pads.length; i++) {
-      if (pads[i]?.connected) {
-        this.activeIndex = pads[i]!.index;
-        this.emitStatus(pads[i] as ExtendedGamepad);
-        return pads[i] as ExtendedGamepad;
-      }
-    }
-    return null;
+    return this.getGamepadAtSlot(0);
   }
 
   private applyDeadzone(raw: number, deadzone: number): number {
@@ -186,8 +213,10 @@ export class GamepadController {
     return Math.sign(raw) * Math.min(1, normalized);
   }
 
-  public poll(): { input: UnifiedVehicleInput; actions: InputActionEvents } {
-    const gp = this.getActiveGamepad();
+  private pollGamepadObject(gp: ExtendedGamepad | null): {
+    input: UnifiedVehicleInput;
+    actions: InputActionEvents;
+  } {
     const actions: InputActionEvents = {
       pause: false,
       camera: false,
@@ -202,12 +231,13 @@ export class GamepadController {
       };
     }
 
+    const prevButtons = this.prevButtonsByIndex.get(gp.index) ?? [];
     const buttons = gp.buttons;
-    // Handle interactive button rebind capture
+
     if (this.rebindCallback) {
       for (let i = 0; i < buttons.length; i++) {
         const pressed = Boolean(buttons[i]?.pressed);
-        const wasPressed = this.prevButtons[i] ?? false;
+        const wasPressed = prevButtons[i] ?? false;
         if (pressed && !wasPressed) {
           const cb = this.rebindCallback;
           this.rebindCallback = null;
@@ -218,9 +248,6 @@ export class GamepadController {
     }
 
     const b = this.settings.bindings;
-
-    // Standard Xbox triggers: buttons[7] = RT (throttle), buttons[6] = LT (brake)
-    // Fallback if browser maps triggers as axes or digital buttons
     const rtVal = buttons[7]?.value ?? (buttons[7]?.pressed ? 1 : 0);
     const ltVal = buttons[6]?.value ?? (buttons[6]?.pressed ? 1 : 0);
 
@@ -231,10 +258,9 @@ export class GamepadController {
     const drift = Boolean(buttons[b.drift]?.pressed);
     const handbrake = Boolean(buttons[b.handbrake]?.pressed);
 
-    // Edge-triggered utility actions
     const justPressed = (idx: number): boolean => {
       const now = Boolean(buttons[idx]?.pressed);
-      const prev = this.prevButtons[idx] ?? false;
+      const prev = prevButtons[idx] ?? false;
       return now && !prev;
     };
 
@@ -243,9 +269,11 @@ export class GamepadController {
     actions.reality = justPressed(b.reality);
     actions.reset = justPressed(b.reset);
 
+    const nextPrev: boolean[] = [];
     for (let i = 0; i < buttons.length; i++) {
-      this.prevButtons[i] = Boolean(buttons[i]?.pressed);
+      nextPrev[i] = Boolean(buttons[i]?.pressed);
     }
+    this.prevButtonsByIndex.set(gp.index, nextPrev);
 
     return {
       input: {
@@ -257,6 +285,45 @@ export class GamepadController {
       },
       actions,
     };
+  }
+
+  public poll(): { input: UnifiedVehicleInput; actions: InputActionEvents } {
+    return this.pollGamepadObject(this.getActiveGamepad());
+  }
+
+  public pollAtSlot(slotIndex: number): {
+    connected: boolean;
+    input: UnifiedVehicleInput;
+    actions: InputActionEvents;
+  } {
+    const gp = this.getGamepadAtSlot(slotIndex);
+    const res = this.pollGamepadObject(gp);
+    return {
+      connected: Boolean(gp),
+      ...res,
+    };
+  }
+
+  public triggerVibrationAtSlot(
+    slotIndex: number,
+    strongMagnitude: number,
+    weakMagnitude: number,
+    durationMs = 140
+  ): void {
+    if (!this.settings.vibrationEnabled) return;
+    const gp = this.getGamepadAtSlot(slotIndex);
+    const actuator = gp?.vibrationActuator;
+    if (!actuator?.playEffect) return;
+    try {
+      void actuator.playEffect('dual-rumble', {
+        startDelay: 0,
+        duration: Math.max(30, Math.min(600, durationMs)),
+        strongMagnitude: Math.max(0, Math.min(1, strongMagnitude)),
+        weakMagnitude: Math.max(0, Math.min(1, weakMagnitude)),
+      });
+    } catch {
+      // Ignore if browser or controller rejects haptic call
+    }
   }
 
   public triggerVibration(strongMagnitude: number, weakMagnitude: number, durationMs = 140): void {
@@ -280,6 +347,7 @@ export class GamepadController {
   public dispose(): void {
     window.removeEventListener('gamepadconnected', this.handleConnected);
     window.removeEventListener('gamepaddisconnected', this.handleDisconnected);
+    this.prevButtonsByIndex.clear();
     this.statusListeners.clear();
   }
 }

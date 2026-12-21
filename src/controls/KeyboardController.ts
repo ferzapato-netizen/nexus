@@ -132,6 +132,46 @@ export class KeyboardController {
     };
   }
 
+  /**
+   * Local Split-Screen Player 1: WASD + Space / ShiftLeft
+   */
+  public readPlayer1Input(): UnifiedVehicleInput {
+    const forward = this.pressedKeys.has('KeyW');
+    const backward = this.pressedKeys.has('KeyS');
+    const left = this.pressedKeys.has('KeyA');
+    const right = this.pressedKeys.has('KeyD');
+    const drift = this.pressedKeys.has('Space');
+    const handbrake = this.pressedKeys.has('ShiftLeft');
+
+    return {
+      throttle: forward ? 1 : 0,
+      brake: backward ? 1 : 0,
+      steer: (right ? 1 : 0) - (left ? 1 : 0),
+      drift,
+      handbrake,
+    };
+  }
+
+  /**
+   * Local Split-Screen Player 2: Arrow Keys + ShiftRight / Slash
+   */
+  public readPlayer2Input(): UnifiedVehicleInput {
+    const forward = this.pressedKeys.has('ArrowUp');
+    const backward = this.pressedKeys.has('ArrowDown');
+    const left = this.pressedKeys.has('ArrowLeft');
+    const right = this.pressedKeys.has('ArrowRight');
+    const drift = this.pressedKeys.has('ShiftRight') || this.pressedKeys.has('Slash');
+    const handbrake = this.pressedKeys.has('ControlRight');
+
+    return {
+      throttle: forward ? 1 : 0,
+      brake: backward ? 1 : 0,
+      steer: (right ? 1 : 0) - (left ? 1 : 0),
+      drift,
+      handbrake,
+    };
+  }
+
   public consumeActions(): InputActionEvents {
     const snapshot = { ...this.queuedActions };
     this.queuedActions.pause = false;

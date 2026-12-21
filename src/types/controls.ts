@@ -52,10 +52,29 @@ export interface GamepadSettings {
   bindings: GamepadButtonBindings;
 }
 
+export type SplitPlayerInputSource =
+  | 'kb-wasd'
+  | 'kb-arrows'
+  | 'gamepad-0'
+  | 'gamepad-1'
+  | 'mobile';
+
+export interface SplitScreenControlConfig {
+  p1Source: SplitPlayerInputSource;
+  p2Source: SplitPlayerInputSource;
+}
+
+export interface ConnectedGamepadInfo {
+  index: number;
+  id: string;
+  vibrationSupported: boolean;
+}
+
 export interface GamepadStatus {
   connected: boolean;
   id: string | null;
   vibrationSupported: boolean;
+  connectedPads: ConnectedGamepadInfo[];
 }
 
 export interface MotionSettings {

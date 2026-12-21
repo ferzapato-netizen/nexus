@@ -11,6 +11,26 @@ export interface ExternalStemEntry {
  * isolated buses (music, engine, sfx), and external audio stem loading
  * so licensed .ogg/.mp3/.wav tracks can be plugged in without rewriting systems.
  */
+const AUDIO_PREFS_KEY = 'nexus_audio_prefs_v1';
+
+interface StoredAudioPrefs {
+  musicVolume: number;
+  sfxVolume: number;
+  engineVolume: number;
+  musicMuted: boolean;
+}
+
+const DEFAULT_AUDIO_PREFS: StoredAudioPrefs = {
+  musicVolume: 0.62,
+  sfxVolume: 0.65,
+  engineVolume: 0.42,
+  musicMuted: false,
+};
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+}
+
 export class AudioEngine {
   public ctx: AudioContext | null = null;
   public masterGain: GainNode | null = null;
@@ -20,7 +40,41 @@ export class AudioEngine {
 
   private muted = false;
   private initialized = false;
+  private prefs: StoredAudioPrefs;
   private externalStems = new Map<string, ExternalStemEntry>();
+
+  constructor() {
+    this.prefs = this.loadPrefs();
+  }
+
+  private loadPrefs(): StoredAudioPrefs {
+    try {
+      if (typeof localStorage === 'undefined') return { ...DEFAULT_AUDIO_PREFS };
+      const raw = localStorage.getItem(AUDIO_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredAudioPrefs>;
+        return {
+          musicVolume: clamp01(parsed.musicVolume ?? DEFAULT_AUDIO_PREFS.musicVolume),
+          sfxVolume: clamp01(parsed.sfxVolume ?? DEFAULT_AUDIO_PREFS.sfxVolume),
+          engineVolume: clamp01(parsed.engineVolume ?? DEFAULT_AUDIO_PREFS.engineVolume),
+          musicMuted: Boolean(parsed.musicMuted),
+        };
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return { ...DEFAULT_AUDIO_PREFS };
+  }
+
+  private savePrefs(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(AUDIO_PREFS_KEY, JSON.stringify(this.prefs));
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
 
   public async unlock(): Promise<void> {
     if (!this.initialized) {
@@ -41,13 +95,13 @@ export class AudioEngine {
       this.masterGain.gain.value = this.muted ? 0 : 0.85;
 
       this.musicBus = ctx.createGain();
-      this.musicBus.gain.value = 0.62;
+      this.musicBus.gain.value = this.prefs.musicMuted ? 0 : this.prefs.musicVolume;
 
       this.engineBus = ctx.createGain();
-      this.engineBus.gain.value = 0.42;
+      this.engineBus.gain.value = this.prefs.engineVolume;
 
       this.sfxBus = ctx.createGain();
-      this.sfxBus.gain.value = 0.65;
+      this.sfxBus.gain.value = this.prefs.sfxVolume;
 
       this.musicBus.connect(compressor);
       this.engineBus.connect(compressor);
@@ -69,6 +123,64 @@ export class AudioEngine {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public isMusicMuted(): boolean {
+    return this.prefs.musicMuted;
+  }
+
+  public getMusicVolume(): number {
+    return this.prefs.musicVolume;
+  }
+
+  public getSfxVolume(): number {
+    return this.prefs.sfxVolume;
+  }
+
+  public getEngineVolume(): number {
+    return this.prefs.engineVolume;
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.prefs.musicVolume = clamp01(volume);
+    if (this.prefs.musicVolume > 0 && this.prefs.musicMuted) {
+      this.prefs.musicMuted = false;
+    }
+    this.savePrefs();
+    if (this.musicBus && this.ctx) {
+      const target = this.prefs.musicMuted ? 0 : this.prefs.musicVolume;
+      this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.prefs.sfxVolume = clamp01(volume);
+    this.savePrefs();
+    if (this.sfxBus && this.ctx) {
+      this.sfxBus.gain.setTargetAtTime(this.prefs.sfxVolume, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public setEngineVolume(volume: number): void {
+    this.prefs.engineVolume = clamp01(volume);
+    this.savePrefs();
+    if (this.engineBus && this.ctx) {
+      this.engineBus.gain.setTargetAtTime(this.prefs.engineVolume, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public setMusicMuted(mute: boolean): void {
+    this.prefs.musicMuted = mute;
+    this.savePrefs();
+    if (this.musicBus && this.ctx) {
+      const target = mute ? 0 : this.prefs.musicVolume;
+      this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public toggleMusicMute(): boolean {
+    this.setMusicMuted(!this.prefs.musicMuted);
+    return this.prefs.musicMuted;
   }
 
   public setMuted(mute: boolean): void {
